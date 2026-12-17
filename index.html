@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Neville's Dinner Dash — 5 Level Arcade</title>
+<style>
+:root{color-scheme:dark;--cream:#f5e8c8;--gold:#e9c778;--green:#9bc77b}
+*{box-sizing:border-box}body{margin:0;background:#101b19;color:var(--cream);font-family:ui-monospace,Menlo,Consolas,monospace;display:flex;justify-content:center;padding:18px}
+main{width:min(100%,620px)}h1{font-size:clamp(20px,5vw,30px);margin:4px 0;color:var(--gold);text-align:center;text-shadow:3px 3px #573b29;letter-spacing:1px}.sub{text-align:center;font-size:11px;color:#c7d0ad;margin-bottom:12px}
+.frame{background:#202e28;border:5px solid #947346;box-shadow:0 0 0 4px #382e25,0 12px 35px #0009;padding:10px;border-radius:9px}
+.hud{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;padding:2px 2px 9px}.hud b{color:#f4d78f} .hud .urgent b{color:#ff7770}.hud .urgent{animation:pulse .55s steps(2,end) infinite}@keyframes pulse{50%{opacity:.45}}
+canvas{display:block;width:100%;height:auto;background:#252d2d;border:3px solid #d0b278;image-rendering:pixelated;touch-action:none;cursor:crosshair}
+.row{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap;margin:12px 0}
+button{font:700 13px inherit;font-family:inherit;color:#18241d;background:#e3d39d;border:2px solid #fff0c7;border-radius:5px;padding:11px 15px;cursor:pointer;box-shadow:0 3px #81673e}
+button:active{transform:translateY(2px);box-shadow:0 1px #81673e}.secondary{background:#34463b;color:var(--cream);border-color:#71876b;box-shadow:0 3px #18241d}
+.pad{min-width:52px;font-size:19px;padding:10px}.message{text-align:center;min-height:38px;font-size:13px;line-height:1.5;color:#f3dca5}
+.help{font-size:11px;line-height:1.7;color:#bfcbb3;text-align:center}.legend{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;font-size:11px;color:#d8d5b8;margin:8px}
+a{color:#e9c778}
+</style>
+</head>
+<body><main>
+<h1>★ NEVILLE'S DINNER DASH ★</h1><div class="sub">A FIVE-LEVEL 8-BIT ADVENTURE • GARY'S KEEPING WATCH • MUM HAS DINNER</div>
+<div class="frame">
+<div class="hud"><span>SCORE <b id="score">0000</b></span><span>LEVEL <b id="level">1 / 5</b></span><span>LIVES <b id="lives">♥ ♥ ♥</b></span><span id="timerWrap">TIME <b id="timer">60</b></span><span>BEST <b id="best">0000</b></span></div>
+<canvas id="game" width="480" height="576" aria-label="Neville's Dinner Dash arcade game"></canvas>
+<div class="legend"><span>🐾 Neville</span><span>🐕 Golden pals = bonus</span><span>🐶 Frenchies = frenemies</span></div>
+<div class="message" id="message">Gary: "Stay close, Nev!" Mum: "Dinner's ready!"</div>
+</div>
+<div class="row">
+<button id="start">▶ START GAME</button><button class="secondary" id="sound">♫ SOUND ON</button><button class="secondary" id="restart">↻ RESTART</button>
+</div>
+<div class="row" aria-label="Game controls">
+<button class="pad" data-dir="up">▲</button>
+</div><div class="row" style="margin-top:-5px">
+<button class="pad" data-dir="left">◀</button><button class="pad" data-dir="down">▼</button><button class="pad" data-dir="right">▶</button>
+</div>
+<div class="help">Tap anywhere on the game to move one square towards that spot, or use the arrow buttons / keyboard. Reach Mum and the dinner to clear each level.<br>Golden retrievers are friendly bonus pals (+50). Frenchies bark when Neville is on their line — and a bump sends him back to Gary and costs a life. Avoid traffic!</div>
+</main>
+<script>
+(()=>{
+const cv=document.getElementById('game'),ctx=cv.getContext('2d'),W=480,H=576;
+const $=id=>document.getElementById(id);
+let level=1,score=0,lives=3,player={x:5,y:1},running=false,gameOver=false,won=false,last=0,raf=0,elapsed=0,friend=null,friendCooldown=0,friendSpawnTimer=0,enemyBark=false,previousZone=false,frenchieBarkCooldown=0,best=+(localStorage.getItem('ndBest')||0),soundOn=true,audio=null,musicTimer=null,levelTimeRemaining=60,timerLastSecond=60;
+$('best').textContent=String(best).padStart(4,'0');
+const configs=[
+ {speed:34,gap:235,frenchies:1,friend:true,time:60,name:'THE QUIET STREET'},
+ {speed:43,gap:205,frenchies:2,friend:true,time:55,name:'THE BUSY BLOCK'},
+ {speed:52,gap:180,frenchies:2,friend:true,time:50,name:'FRENCHIE TERRITORY'},
+ {speed:61,gap:160,frenchies:3,friend:true,time:45,name:'THE GOLDEN SQUAD'},
+ {speed:69,gap:145,frenchies:3,friend:true,time:40,name:'THE GREAT DINNER DASH'}
+];
+let lanes=[];
+function audioCtx(){if(!audio)audio=new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume();return audio}
+function tone(freq,dur=.12,type='square',vol=.035,delay=0){if(!soundOn)return;try{let a=audioCtx(),o=a.createOscillator(),g=a.createGain();o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(vol,a.currentTime+delay);g.gain.exponentialRampToValueAtTime(.001,a.currentTime+delay+dur);o.connect(g);g.connect(a.destination);o.start(a.currentTime+delay);o.stop(a.currentTime+delay+dur)}catch(e){}}
+function bark(){if(!soundOn)return;[0,.16,.34].forEach((d,i)=>{tone(i===1?175:230,.12,'sawtooth',.055,d);tone(105,.10,'square',.025,d+.04)})}
+function jingle(){[523,659,784,1047].forEach((n,i)=>tone(n,.2,'square',.04,i*.13))}
+function bump(){tone(115,.22,'sawtooth',.06)}
+function music(){if(!soundOn||!running)return;try{audioCtx()}catch(e){}let notes=[262,330,392,523,392,330,294,349];let i=0;clearInterval(musicTimer);musicTimer=setInterval(()=>{if(!running||!soundOn)return;tone(notes[i%notes.length],.105,'square',.018);if(i%4===0)tone(131,.08,'triangle',.012);i++},230)}
+function setupLanes(){
+ const cfg=configs[level-1];lanes=[];
+ for(let i=0;i<3;i++){
+  let dir=i===1?-1:1,speed=cfg.speed*(i===1?1.13:1),w=[72,82,76][i],gap=cfg.gap+(i*24);
+  let items=[];let count= i===1?2:2;
+  for(let j=0;j<count;j++)items.push({x:j*(W/2+gap/2)+(i*67)%100,w,type:(i+j)%3});
+  lanes.push({row:4+i,dir,speed,items});
+ }
+ let fs=[];for(let i=0;i<cfg.frenchies;i++)fs.push({x:35+i*(390/Math.max(1,cfg.frenchies-1)),dir:i%2? -1:1,speed:14+level*2});
+ friend={x:4,y:4};friendCooldown=0;friendSpawnTimer=0;frenchies=fs;
+}
+let frenchies=[];
+function pixel(x,y,w,h,col){ctx.fillStyle=col;ctx.fillRect(Math.round(x),Math.round(y),w,h)}
+function label(t,x,y,size=12,col='#fff0c8',align='center'){ctx.font=`bold ${size}px monospace`;ctx.textAlign=align;ctx.fillStyle=col;ctx.fillText(t,x,y)}
+function dog(x,y,kind='nev',scale=1){
+ ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);
+ if(kind==='nev'){
+  // Neville: long-haired sable-and-cream husky/golden mix, broad white blaze,
+  // soft floppy ears, expressive dark eyes, cream muzzle and a plume tail.
+  // Layered pixel tufts give him a softer, more recognisable silhouette.
+  pixel(-30,-2,12,17,'#b77b50');pixel(-34,-8,9,13,'#d09a68');pixel(-29,-15,8,11,'#a96e49');
+  pixel(-23,-5,46,27,'#895638');pixel(-25,-1,10,20,'#a96d47');pixel(15,-3,10,21,'#a96d47');
+  pixel(-21,-15,42,26,'#a96d47');pixel(-25,-19,12,15,'#744832');pixel(13,-19,12,15,'#744832');
+  pixel(-18,-22,36,17,'#bd8254');pixel(-14,-25,28,9,'#d39a68');
+  pixel(-13,-22,26,24,'#f1e6d5');pixel(-6,-25,12,29,'#fff8eb');
+  pixel(-20,-5,12,14,'#f3e8d7');pixel(8,-5,12,14,'#f3e8d7');
+  pixel(-17,5,34,13,'#e7d7bf');pixel(-13,10,26,8,'#fff3df');
+  pixel(-12,-13,6,6,'#211b18');pixel(7,-13,6,6,'#211b18');
+  pixel(-10,-14,2,2,'#fff');pixel(9,-14,2,2,'#fff');
+  pixel(-5,-3,11,7,'#30221d');pixel(-2,4,6,4,'#bd7773');
+  pixel(-21,18,13,7,'#eee1cf');pixel(-7,19,12,6,'#fff0dc');pixel(7,18,13,7,'#eee1cf');
+  // shaggy chest and curled plume tail
+  pixel(-12,17,24,8,'#f4e8d6');pixel(-29,5,8,12,'#c28a5d');pixel(-34,0,8,9,'#e1b27e');
+  pixel(23,-7,9,9,'#a96d47');pixel(29,-13,8,10,'#d09a68');
+ }else if(kind==='french'){
+  pixel(-15,-12,30,24,'#a99a87');pixel(-17,-24,10,15,'#a99a87');pixel(7,-24,10,15,'#a99a87');pixel(-10,-7,5,5,'#29231e');pixel(6,-7,5,5,'#29231e');pixel(-4,1,9,6,'#46342d');pixel(-12,12,8,5,'#a99a87');pixel(5,12,8,5,'#a99a87');
+ }else if(kind==='gold'){
+  pixel(-16,-14,32,27,'#dba44c');pixel(-18,-7,8,16,'#bd843e');pixel(10,-7,8,16,'#bd843e');pixel(-12,-20,24,14,'#e9bd71');pixel(-8,-10,4,4,'#30251e');pixel(5,-10,4,4,'#30251e');pixel(-4,-1,9,6,'#30251e');pixel(-11,10,22,5,'#f5dca7');
+ }else if(kind==='gary'){
+  pixel(-11,-22,22,22,'#d1a07e');pixel(-14,-28,28,9,'#34454b');pixel(-12,-32,24,5,'#34454b');pixel(-14,0,28,23,'#26333a');pixel(-10,22,8,9,'#252525');pixel(3,22,8,9,'#252525');pixel(-8,-13,4,3,'#25201c');pixel(4,-13,4,3,'#25201c');
+ }else if(kind==='mum'){
+  pixel(-11,-23,22,22,'#f0c6a7');pixel(-16,-27,32,15,'#6c4935');pixel(-17,-16,7,24,'#6c4935');pixel(10,-16,7,24,'#6c4935');pixel(-14,0,28,25,'#e6b9c1');pixel(-10,24,8,7,'#f4e7d8');pixel(3,24,8,7,'#f4e7d8');pixel(-8,-13,4,3,'#33241f');pixel(4,-13,4,3,'#33241f');pixel(-4,-5,8,3,'#b66b68');
+ }else{
+  pixel(-11,-23,22,22,'#e4b18c');pixel(-15,-28,30,9,'#69452e');pixel(-13,-19,5,18,'#69452e');pixel(9,-19,5,18,'#69452e');pixel(-14,0,28,24,'#e8dfcf');pixel(-9,24,8,7,'#eee');pixel(3,24,8,7,'#eee');pixel(15,-4,14,12,'#a96e40');pixel(16,-10,12,7,'#d9b96e');
+ }
+ ctx.restore();
+}
+function paint(){
+ ctx.clearRect(0,0,W,H);
+ // destination: brick shopfront / home
+ pixel(0,0,W,48,'#9a7658');for(let y=0;y<48;y+=12)for(let x=(y%24?0:24);x<W;x+=48)pixel(x,y,44,2,'#795941');
+ pixel(0,0,W,5,'#e3c47c');label('MUM + DINNER!',240,23,17,'#fff0c8');
+ // Big, unmistakable Mum portrait and a hand-drawn dinner plate (no emoji-font dependency).
+ pixel(337,7,132,84,'#624b37');pixel(342,12,122,74,'#f1dfbd');pixel(346,16,114,66,'#e8c9a5');dog(402,49,'mum',1.38);label('MUM!',402,88,12,'#fff0c8');
+ pixel(278,40,52,37,'#6b4935');pixel(282,44,44,29,'#f2dfb8');pixel(288,51,32,16,'#fff3d7');
+ pixel(294,53,20,10,'#b66b3c');pixel(299,49,10,5,'#e2a34f');pixel(286,59,7,5,'#79a05a');pixel(313,58,7,5,'#79a05a');
+ label('DINNER',304,91,10,'#ffe4a5');
+ pixel(0,48,W,48,'#777365');pixel(0,48,W,3,'#d2c4a6');label('SAFE PAVEMENT',240,79,11);
+ // road with subtle asphalt and lane markings
+ pixel(0,96,W,336,'#3b4141');for(let i=0;i<70;i++)pixel((i*71)%480,100+(i*43)%328,2,2,'#555b57');
+ for(let i=0;i<3;i++){let y=96+i*96;pixel(0,y,480,3,'#b9b4a0');pixel(0,y+93,480,3,'#b9b4a0');for(let x=12;x<480;x+=88)pixel(x,y+47,43,3,'#d8c99c')}
+ lanes.forEach(l=>l.items.forEach(car=>{
+  let y=535-l.row*48-20,col=['#c45e4c','#d1a64f','#659a99'][car.type];
+  pixel(car.x+4,y+22,car.w-8,9,'#202426');pixel(car.x,y+5,car.w,24,col);pixel(car.x+12,y-3,car.w-24,12,col);pixel(car.x+18,y,car.w-36,9,'#b7d4cb');pixel(car.x+9,y+25,12,7,'#191c1e');pixel(car.x+car.w-21,y+25,12,7,'#191c1e');
+ }));
+ // frenchie territory pavement
+ pixel(0,432,W,48,'#827a69');pixel(0,432,W,3,'#d4c4a4');frenchies.forEach(f=>dog(f.x+24,439,'french',.85));label('FRENCHIE TERRITORY',240,475,11,'#fff0d3');
+ // starting street and Gary
+ pixel(0,480,W,96,'#4e7049');for(let x=0;x<480;x+=24)pixel(x,480,2,96,'#5c8053');label('GARY',82,506,11);dog(82,535,'gary',.85);label('NEVILLE',240,506,11);dog(player.x*48+24,535-player.y*48,'nev',.85);label('GARY: "COME ON, MATE!"',240,568,10);
+ if(friend){let fx=friend.x*48+24,fy=535-friend.y*48;dog(fx,fy,'gold',.85);label('+50',fx,fy-25,11,'#ffe58a')}
+ if(won){
+  // Golden friends race in to celebrate Neville's dinner victory.
+  const bob=Math.sin(performance.now()/130)*3;
+  [[105,118],[190,145],[290,118],[375,145]].forEach(([gx,gy],i)=>{dog(gx,gy+bob+(i%2)*2,'gold',1.05);});
+  label('THE GOLDEN SQUAD!',240,184,14,'#ffe58a');
+ }
+ if(!running){pixel(45,230,390,105,'#b99b5d');pixel(51,236,378,93,'#1d2822');label(gameOver?'GAME OVER':won?'YOU DID IT!':'NEVILLE’S DINNER DASH',240,270,18,'#f0d18b');label(gameOver?'GARY SAYS: TRY AGAIN!':won?'MUM + THE GOLDIES LOVE YOU!':'PRESS START TO PLAY',240,300,12)}
+}
+function hud(){$('score').textContent=String(score).padStart(4,'0');$('level').textContent=level+' / 5';$('lives').textContent='♥ '.repeat(lives)+'♡ '.repeat(3-lives);$('best').textContent=String(best).padStart(4,'0');$('timer').textContent=String(Math.max(0,Math.ceil(levelTimeRemaining))).padStart(2,'0');$('timerWrap').classList.toggle('urgent',levelTimeRemaining<=10)}
+function message(s){$('message').textContent=s}
+function beginLevel(){player={x:5,y:1};levelTimeRemaining=configs[level-1].time;timerLastSecond=levelTimeRemaining;setupLanes();previousZone=false;hud();paint();$('level').textContent=level+' / 5';message('LEVEL '+level+': '+configs[level-1].name+'. You have '+configs[level-1].time+' seconds, Nev!')}
+function start(){if(soundOn){try{audioCtx()}catch(e){}}if(won||gameOver){level=1;score=0;lives=3;won=false;gameOver=false;beginLevel()}if(running)return;running=true;last=performance.now();$('start').textContent='▶ PLAYING';music();raf=requestAnimationFrame(tick);paint()}
+function move(d){if(!running)return;let nx=player.x,ny=player.y;if(d==='up')ny++;if(d==='down')ny--;if(d==='left')nx--;if(d==='right')nx++;if(nx<0||nx>9||ny<1||ny>10)return;player={x:nx,y:ny};tone(440,.045,'square',.015);
+ if(ny===10){let timeBonus=Math.max(0,Math.ceil(levelTimeRemaining))*10;score+=100+timeBonus;best=Math.max(best,score);localStorage.setItem('ndBest',best);jingle();if(level===5){running=false;won=true;clearInterval(musicTimer);message('🎉 NEVILLE REACHED MUM! DINNER IS SERVED! YOU WIN!');$('start').textContent='▶ PLAY AGAIN'}else{level++;beginLevel();message('LEVEL CLEARED! +100 + '+timeBonus+' TIME BONUS! On to '+configs[level-1].name+'!')}hud()}
+ if(ny===9){message('SAFE PAVEMENT! Nearly there, Nev!');}
+ if(friend&&ny===friend.y&&nx===friend.x){score+=50;best=Math.max(best,score);friend=null;hud();jingle();message('GOLDEN RETRIEVER PAL! +50 FRIENDSHIP POINTS!')}
+ paint()
+}
+function lose(reason='collision'){lives--;bump();player={x:5,y:1};if(reason==='time'){levelTimeRemaining=configs[level-1].time;timerLastSecond=levelTimeRemaining;}hud();message(lives?(reason==='time'?'TIME UP! Neville loses a life. Back to Gary for another dash!':'BEEP BEEP! Close call, Nev. Back to Gary!'):'Oh no! Gary is taking Neville home for a cuddle.');if(lives<=0){running=false;gameOver=true;clearInterval(musicTimer);$('start').textContent='▶ TRY AGAIN'}paint()}
+function tick(t){if(!running)return;let dt=Math.min((t-last)/1000,.05);last=t;elapsed+=dt;levelTimeRemaining=Math.max(0,levelTimeRemaining-dt);let shownSecond=Math.ceil(levelTimeRemaining);if(shownSecond<=5&&shownSecond>0&&shownSecond!==timerLastSecond){tone(shownSecond<=3?880:660,.075,'square',.035);timerLastSecond=shownSecond;}if(levelTimeRemaining<=0){lose('time');}hud();
+ lanes.forEach(l=>{l.items.forEach(car=>{car.x+=l.dir*l.speed*dt*(1+(level-1)*.13);if(l.dir>0&&car.x>W)car.x=-car.w;if(l.dir<0&&car.x+car.w<0)car.x=W});if(player.y===l.row&&l.items.some(car=>player.x*48+10<car.x+car.w-3&&player.x*48+38>car.x+3)){lose()}});
+ frenchieBarkCooldown=Math.max(0,frenchieBarkCooldown-dt);
+ frenchies.forEach(f=>{f.x+=f.dir*f.speed*dt*(1+(level-1)*.1);if(f.x>420){f.x=420;f.dir=-1}if(f.x<0){f.x=0;f.dir=1}});
+ // The Frenchies bark whenever Neville shares their pavement row.
+ if(player.y===2){if(frenchieBarkCooldown<=0){bark();frenchieBarkCooldown=1.35;message('WOOF! WOOF! The Frenchies have spotted Nev!')}
+  // A Frenchie bump costs a life and sends Neville back to Gary.
+  if(frenchies.some(f=>Math.abs((player.x*48+24)-(f.x+24))<27)){lose();frenchieBarkCooldown=.8;}}
+ if(friend){friendCooldown+=dt;if(friendCooldown>12){friend=null;friendCooldown=0;friendSpawnTimer=0}}else{friendSpawnTimer+=dt;if(friendSpawnTimer>4){friend={x:Math.floor(Math.random()*10),y:Math.floor(Math.random()*3)+3};friendCooldown=0;friendSpawnTimer=0}}
+ if(friend&&player.x===friend.x&&player.y===friend.y){score+=50;best=Math.max(best,score);friend=null;hud();jingle();message('A GOLDEN FRIEND! +50 POINTS!')}
+ paint();if(running)raf=requestAnimationFrame(tick)}
+$('start').addEventListener('click',()=>{audioCtx();start()});
+$('restart').addEventListener('click',()=>{running=false;clearInterval(musicTimer);level=1;score=0;lives=3;won=false;gameOver=false;beginLevel();$('start').textContent='▶ START GAME';message('Fresh start! Gary has Neville on the lead.');});
+$('sound').addEventListener('click',()=>{soundOn=!soundOn;if(soundOn){try{audioCtx();tone(660,.12,'square',.03)}catch(e){}}$('sound').textContent=soundOn?'♫ SOUND ON':'♫ SOUND OFF';if(!soundOn)clearInterval(musicTimer);else if(running){audioCtx();music()}});
+document.querySelectorAll('[data-dir]').forEach(b=>b.addEventListener('click',()=>{if(soundOn)audioCtx();move(b.dataset.dir)}));
+// Touch/click directly on the playfield: move one tile towards the tapped spot.
+cv.addEventListener('pointerdown',e=>{if(!running)return;e.preventDefault();if(soundOn)audioCtx();const r=cv.getBoundingClientRect();const tx=(e.clientX-r.left)/r.width*W,ty=(e.clientY-r.top)/r.height*H;const gx=Math.max(0,Math.min(9,Math.floor(tx/48))),gy=Math.max(1,Math.min(10,Math.round((535-ty)/48)));const dx=gx-player.x,dy=gy-player.y;if(Math.abs(dx)+Math.abs(dy)===0){move('up')}else if(Math.abs(dx)>Math.abs(dy)){move(dx>0?'right':'left')}else{move(dy>0?'up':'down')}});
+window.addEventListener('keydown',e=>{if(soundOn)audioCtx();let m={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',w:'up',s:'down',a:'left',d:'right'};if(m[e.key]){e.preventDefault();if(!audio)audioCtx();move(m[e.key])}});
+setupLanes();hud();paint();
+})();
+</script>
+</body></html>
